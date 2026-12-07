@@ -1,0 +1,9 @@
+---
+ansible_connection: winrm
+ansible_port: 5985
+ansible_winrm_scheme: http
+ansible_winrm_transport: ntlm
+ansible_winrm_message_encryption: always
+
+ansible_user: "{{ lookup('env', 'ATCE_WINDOWS_USER') }}"
+ansible_password: "{{ lookup('env', 'ATCE_WINDOWS_PASSWORD') }}"

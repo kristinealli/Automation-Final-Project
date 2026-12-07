@@ -1,0 +1,4 @@
+---
+ansible_connection: ssh
+ansible_user: kjohnson
+ansible_become_method: sudo
