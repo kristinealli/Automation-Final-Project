@@ -1,0 +1,38 @@
+# Python virtual environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+secrets.yml
+vault.yml
+vault_password.txt
+.vault_pass
+
+# Certificates and keys
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Ansible temporary files
+*.retry
+.ansble/
+
+# Software installation packages
+installers/
+*.msi
+*.exe
+
+# Testing evidence _to review before publicaiton
+evidence/
+*.log
+
+# Editor and operating system files
+.vscode/
+.DS_Store
+Thumbs.db
