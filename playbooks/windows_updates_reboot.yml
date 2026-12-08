@@ -1,0 +1,98 @@
+---
+- name: Manage Windows updates and reboots for ATCE
+  hosts: windows
+  gather_facts: false
+
+  vars:
+      update_categories:
+          - CriticalUpdates
+          - SecurityUpdates
+          - UpdateRollups
+          - DefinitionUpdates
+          - Updates
+
+  tasks:
+      - name: Verify Windows connectivity
+        ansible.windows.win_ping:
+
+      - name: Search for available Windows updates
+        ansible.windows.win_updates:
+            category_names: "{{ update_categories }}"
+            state: searched
+        register: available_updates
+
+      - name: Display available update information
+        ansible.builtin.debug:
+            msg:
+                AvailableUpdates: "{{ available_updates.found_update_count }}"
+                RebootRequired: "{{ available_updates.reboot_required }}"
+                Updates: "{{ available_updates.updates }}"
+
+      - name: Search for available Windows updates
+        ansible.windows.win_updates:
+            category_names: "{{ update_categories }}"
+            state: searched
+        register: available_updates
+
+      - name: Display available update information
+        ansible.builtin.debug:
+            msg:
+                AvailableUpdates: "{{ available_updates.found_update_count }}"
+                RebootRequired: "{{ available_updates.reboot_required }}"
+                Updates: "{{ available_updates.updates }}"
+
+      # #  Install applicable Windows updates and reboot when required
+      # - name: Install applicable Windows updates and reboot when required
+      #   ansible.windows.win_updates:
+      #     category_names: "{{ update_categories }}"
+      #     state: installed
+      #     reboot: true
+      #     reboot_timeout: 1800
+      #     log_path: 'C:\ATCE\windows_updates.log'
+      #   register: update_installation
+
+      # - name: Verify connectivity following Windows updates
+      #   ansible.windows.win_ping:
+
+      # - name: Check for remaining applicable Windows updates
+      #   ansible.windows.win_updates:
+      #     category_names: "{{ update_categories }}"
+      #     state: searched
+      #   register: remaining_updates
+
+      # - name: Retrieve Windows startup information
+      #   ansible.windows.win_powershell:
+      #     script: |
+      #       $ErrorActionPreference = 'Stop'
+      #       $Ansible.Changed = $false
+
+      #       $os = Get-CimInstance Win32_OperatingSystem
+
+      #       $Ansible.Result = @{
+      #           Hostname = $env:COMPUTERNAME
+      #           OperatingSystem = $os.Caption
+      #           Version = $os.Version
+      #           LastBootTime = $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss zzz')
+      #       }
+      #   register: windows_status
+
+      # - name: Display Windows update report
+      #   ansible.builtin.debug:
+      #     msg:
+      #       Report: "ATCE Windows Update Report"
+      #       Host: "{{ inventory_hostname }}"
+      #       InitiallyAvailable: "{{ available_updates.found_update_count }}"
+      #       Installed: "{{ update_installation.installed_update_count }}"
+      #       Failed: "{{ update_installation.failed_update_count }}"
+      #       Remaining: "{{ remaining_updates.found_update_count }}"
+      #       RebootRequired: "{{ remaining_updates.reboot_required }}"
+      #       System: "{{ windows_status.result }}"
+
+      # - name: Validate Windows update completion
+      #   ansible.builtin.assert:
+      #     that:
+      #       - update_installation.failed_update_count == 0
+      #       - remaining_updates.found_update_count == 0
+      #       - not remaining_updates.reboot_required
+      #     success_msg: "ATCE Windows update baseline successfully verified."
+      #     fail_msg: "Windows updates or required restarts remain outstanding."
