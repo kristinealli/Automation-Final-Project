@@ -4,7 +4,7 @@
   gather_facts: false
 
   vars:
-      bitlocker_recovery_confirmed: false
+      bitlocker_recovery_confirmed: true
 
   tasks:
       - name: Verify Windows connectivity
