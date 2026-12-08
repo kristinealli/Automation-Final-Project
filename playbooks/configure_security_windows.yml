@@ -134,7 +134,7 @@
           - firewall_validation.result.rule_action == 'Allow'
           - firewall_validation.result.rule_direction == 'Inbound'
           - firewall_validation.result.protocol in ['TCP', '6']
-          - firewall_validation.result.local_port == '{{ winrm_port | string }}'
+          - firewall_validation.result.local_port | string == winrm_port | string
           - controller_ip in firewall_validation.result.remote_addresses
         fail_msg: 'Windows Firewall does not meet the ATCE security baseline.'
         success_msg: 'ATCE Windows Firewall baseline verified.'
