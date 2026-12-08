@@ -27,7 +27,7 @@
           )
       register: cpu_status
       
-          - name: Gather memory utilization
+    - name: Gather memory utilization
       ansible.windows.win_powershell:
         script: |
           $ErrorActionPreference = 'Stop'
@@ -45,8 +45,9 @@
               AvailableGiB = [math]::Round($free / 1MB, 2)
               UtilizationPercent = [math]::Round(($used / $total) * 100, 2)
           }
+      register: memory_status
           
-              - name: Gather disk utilization
+    - name: Gather disk utilization
       ansible.windows.win_powershell:
         script: |
           $ErrorActionPreference = 'Stop'
@@ -69,7 +70,7 @@
           )
       register: disk_status
       
-          - name: Gather system identification
+    - name: Gather system identification
       ansible.windows.win_powershell:
         script: |
           $Ansible.Changed = $false
@@ -80,7 +81,7 @@
           }
       register: system_status
       
-          - name: Display Windows system monitoring report
+    - name: Display Windows system monitoring report
       ansible.builtin.debug:
         msg:
           Report: "ATCE Windows System Resource Report"
