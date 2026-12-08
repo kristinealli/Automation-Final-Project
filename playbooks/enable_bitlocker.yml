@@ -1,0 +1,150 @@
+---
+- name: Enable BitLocker encryption for ATCE Windows endpoints
+  hosts: windows
+  gather_facts: false
+
+  vars: 
+    bitlocker_mount_point: 'C:'
+    bitlocker_encryption_method: 'XtsAes256'
+    bitlocker_recovery_confirmed: true
+
+  tasks:
+
+    - name: Verify connectivity to Windows endpoint
+      ansible.windows.win_ping:
+
+    - name: Retrieve BitLocker prerequisite information
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = "Stop"
+          $Ansible.Changed = $false
+          $tpm = Get-Tpm
+          $volume = Get-BitLockerVolume -MountPoint '{{ bitlocker_mount_point }}'
+          $Ansible.Result = @{
+              tpm_present = $tpm.TpmPresent
+              tpm_ready = $tpm.TpmReady
+              tpm_enabled = $tpm.TpmEnabled
+              restart_pending = $tpm.RestartPending
+              secure_boot = Confirm-SecureBootUEFI
+              volume_status = [string]$volume.VolumeStatus
+              protection_status = [string]$volume.ProtectionStatus
+              encryption_method = [string]$volume.EncryptionMethod
+              encryption_percentage = $volume.EncryptionPercentage
+              protector_types = @( 
+                  $volume.KeyProtector | 
+                  ForEach-Object { 
+                      [string]$_.KeyProtectorType
+                  }
+              )
+          }
+      register: bitlocker_baseline
+
+    - name: Validate BitLocker prerequisites
+      ansible.builtin.assert:
+        that:
+          - bitlocker_baseline.result.tpm_present
+          - bitlocker_baseline.result.tpm_ready
+          - bitlocker_baseline.result.tpm_enabled
+          - not bitlocker_baseline.result.restart_pending
+          - bitlocker_baseline.result.secure_boot
+          - bitlocker_baseline.result.volume_status in ['FullyDecrypted', 'FullyEncrypted', 'EncryptionInProgress']
+          - bitlocker_baseline.result.encryption_method in ['None', bitlocker_encryption_method]
+        fail_msg: 'BitLocker prerequisites are not satisfied.'
+        success_msg: 'ATCE endpoint meets BitLocker prerequisites.'
+
+    - name: Display current BitLocker baseline
+      ansible.builtin.debug:
+        var: bitlocker_baseline.result
+
+    - Require explicit authorization before encryption
+      ansible.builtin.assert: 
+        that: bitlocker_approved | bool
+        
+
+    # - name: Ensure BitLocker recovery password protector exists
+    #   ansible.windows.win_powershell:
+    #     script: |
+    #       $ErrorActionPreference = "Stop"
+    #       $Ansible.Changed = $false
+    #       $volume = Get-BitLockerVolume -MountPoint '{{ bitlocker_mount_point }}'
+    #       $recovery = @(
+    #           $volume.KeyProtector | 
+    #           Where-Object { $_.KeyProtectorType -eq 'RecoveryPassword' }
+    #       )
+    #       if ($recovery.Count -eq 0) {
+    #           $params = @{
+    #               MountPoint = '{{ bitlocker_mount_point }}'
+    #               RecoveryPasswordProtector = $true
+    #           }
+    #           Add-BitLockerKeyProtector @params | Out-Null
+    #           $Ansible.Changed = $true
+    #       }
+    #   no_log: true
+
+    # - name: Verify recovery password protector exists
+    #   ansible.windows.win_powershell:
+    #     script: |
+    #       $ErrorActionPreference = "Stop"
+    #       $Ansible.Changed = $false
+    #       $volume = Get-BitLockerVolume -MountPoint '{{ bitlocker_mount_point }}'
+    #       $recovery = @(
+    #           $volume.KeyProtector |
+    #           Where-Object {
+    #               $_.KeyProtectorType -eq 'RecoveryPassword'
+    #             }
+    #           )
+    #       $Ansible.Result = @{
+    #           recovery_protector_present = ($recovery.Count -gt 0)
+    #           recovery_protector_count = $recovery.Count
+    #       }
+    #   register: recovery_validation    
+
+    # - name: Validate recovery protector presence
+    #   ansible.builtin.assert:
+    #     that:
+    #       - recovery_validation.result.recovery_protector_present
+    #     fail_msg: 'BitLocker recovery password protector is not present.'
+    #     success_msg: 'BitLocker recovery password protector is present.'
+
+   
+    # - name: Report BitLocker encryption 
+    #   ansible.builtin.debug:
+    #     msg: "Encryption deferred. Securely store the recovery password before authorizing encryption."
+    #   when:
+    #     - bitlocker_baseline.result.volume_status == 'FullyDecrypted'
+    #     - not (bitlocker_recovery_confirmed | bool)
+
+    # - name: Defer encryption until authorized
+    #   ansible.builtin.meta: end_host
+    #   when: 
+    #     - bitlocker_baseline.result.volume_status == 'FullyDecrypted'
+    #     - not (bitlocker_recovery_confirmed | bool)
+
+    # - name: Enable BitLocker encryption
+    #   ansible.windows.win_powershell: 
+    #     script: |
+    #       $ErrorActionPreference = 'Stop'
+    #       $Ansible.Changed = $false
+
+    #       $volume = Get-BitLockerVolume -MountPoint 'C:'
+
+    #       if($volume.VolumeStatus -eq 'FullyDecrypted') {
+    #         $params = @{
+    #           MountPoint = 'C:'
+    #           EncryptionMethod = 'XtsAes256'
+    #           TpmProtector = $true
+    #         }
+    #         Enable-BitLocker @params | Out-Null
+    #         $Ansible.Changed = $true
+    #       }      
+    #   register: bitlocker_enable
+    #   no_log: true
+
+    # - name: Reboot Windows after BitLocker Initialization
+    #   ansible.windows.win_reboot:
+    #     reboot_timeout: 1200
+    #     post_reboot_deplay: 30
+    #   when: bitlocker_enable.changed | default(false)
+    
+    # - name: Verify Windows connectivity after reboot
+    #   ansible.windows.win_ping:
