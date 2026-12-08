@@ -4,7 +4,7 @@
   gather_facts: false
 
   vars:
-      bitlocker_recovery_confirmed: true
+      bitlocker_recovery_confirmed: false
 
   tasks:
       - name: Verify Windows connectivity
@@ -85,18 +85,31 @@
                     Enable-BitLocker @params | Out-Null
                     $Ansible.Changed = $true
                 }
-                elseif ($v.VolumeStatus -in @('FullyEncrypted', 'EncryptionInProgress')) {
-                    if ($v.ProtectionStatus -eq 'Off') {
-                        Resume-BitLocker -MountPoint 'C:' | Out-Null
-                        $Ansible.Changed = $true
-                    }
-                }
-                else {
+                elseif ($v.VolumeStatus -notin @('FullyEncrypted', 'EncryptionInProgress')) {
                     throw 'Unexpected BitLocker volume state.'
                 }
         no_log: true
 
-      - name: Verify BitLocker encryption
+      - name: Wait for BitLocker encryption to complete
+        ansible.windows.win_powershell:
+            script: |
+                $ErrorActionPreference = 'Stop'
+                $Ansible.Changed = $false
+
+                $v = Get-BitLockerVolume -MountPoint 'C:'
+
+                $Ansible.Result = @{
+                    Percent = $v.EncryptionPercentage
+                    VolumeStatus = [string]$v.VolumeStatus
+                }
+        register: bitlocker_progress
+        until:
+            - bitlocker_progress.result.Percent == 100
+            - bitlocker_progress.result.VolumeStatus == 'FullyEncrypted'
+        retries: 60
+        delay: 30
+
+      - name: Ensure BitLocker protection is active
         ansible.windows.win_powershell:
             script: |
                 $ErrorActionPreference = 'Stop'
@@ -105,24 +118,49 @@
                 $v = Get-BitLockerVolume -MountPoint 'C:'
                 $types = @($v.KeyProtector.KeyProtectorType)
 
-                if ($v.ProtectionStatus -ne 'On' -or
-                    $v.EncryptionMethod -ne 'XtsAes256' -or
-                    $v.VolumeStatus -notin @('EncryptionInProgress', 'FullyEncrypted') -or
+                if ($v.EncryptionMethod -ne 'XtsAes256' -or
                     $types -notcontains 'RecoveryPassword' -or
                     $types -notcontains 'Tpm') {
-                    throw 'BitLocker baseline mismatch.'
+                    throw 'Required encryption method or protector is missing.'
                 }
+
+                if ($v.ProtectionStatus -eq 'Off') {
+                    Resume-BitLocker -MountPoint 'C:' | Out-Null
+                    $Ansible.Changed = $true
+                }
+        no_log: true
+
+      - name: Retrieve final BitLocker status
+        ansible.windows.win_powershell:
+            script: |
+                $ErrorActionPreference = 'Stop'
+                $Ansible.Changed = $false
+
+                $v = Get-BitLockerVolume -MountPoint 'C:'
+                $types = @($v.KeyProtector.KeyProtectorType)
 
                 $Ansible.Result = @{
                     Protection = [string]$v.ProtectionStatus
                     Method = [string]$v.EncryptionMethod
                     Percent = $v.EncryptionPercentage
                     VolumeStatus = [string]$v.VolumeStatus
-                    RecoveryProtectorPresent = $true
-                    TPMProtectorPresent = $true
+                    RecoveryProtectorPresent = ($types -contains 'RecoveryPassword')
+                    TPMProtectorPresent = ($types -contains 'Tpm')
                 }
         register: bitlocker_status
 
       - name: Display BitLocker status
         ansible.builtin.debug:
             var: bitlocker_status.result
+
+      - name: Verify BitLocker encryption baseline
+        ansible.builtin.assert:
+            that:
+                - bitlocker_status.result.Protection == 'On'
+                - bitlocker_status.result.Method == 'XtsAes256'
+                - bitlocker_status.result.Percent == 100
+                - bitlocker_status.result.VolumeStatus == 'FullyEncrypted'
+                - bitlocker_status.result.RecoveryProtectorPresent
+                - bitlocker_status.result.TPMProtectorPresent
+            success_msg: "ATCE BitLocker encryption successfully verified."
+            fail_msg: "The BitLocker protection baseline was not satisfied."
