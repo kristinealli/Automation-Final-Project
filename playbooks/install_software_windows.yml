@@ -10,6 +10,16 @@
       'https://dl.google.com/tag/s/dl/chrome/install/googlechromestandaloneenterprise64.msi'
     chrome_executable: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 
+    firefox_installer: 'C:\ATCE\Installers\firefox.msi'
+    firefox_url: 
+      'https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US'
+    firefox_executable: 'C:\Program Files\Mozilla Firefox\firefox.exe'
+
+    vlc_installer: 'C:\ATCE\Installers\vlc.msi'
+    vlc_url:
+      'https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.msi'
+    vlc_executable: 'C:\Program Files\VideoLAN\VLC\vlc.exe'
+
   tasks: 
     - name: Verify connectivity to Windows endpoint
       ansible.windows.win_ping:
@@ -19,6 +29,7 @@
         path: '{{ installer_directory }}'
         state: directory  
 
+     # Google Chrome installation tasks 
     - name: Check whether Google Chrome is already installed
       ansible.windows.win_stat:
         path: '{{ chrome_executable }}'
@@ -61,3 +72,93 @@
           - chrome_validation.stat.exists
         fail_msg: 'Google Chrome installation could not be verified.'
         success_msg: 'Google Chrome installation verified.'
+
+    # Mozilla Firefox installation tasks
+    - name: Check whether Mozilla Firefox is already installed
+      ansible.windows.win_stat: 
+        path: '{{ firefox_executable }}'
+      register: firefox_status  
+
+    - name: Display Firefox installation status
+      ansible.builtin.debug:
+        msg: 'Firefox installed: {{ firefox_status.stat.exists }}'
+
+    - name: Download Mozilla Firefox MSI
+      ansible.windows.win_get_url:
+        url: '{{ firefox_url }}'
+        dest: '{{ firefox_installer }}'
+        force: false
+      when: not firefox_status.stat.exists
+
+    - name: Install Mozilla Firefox
+      ansible.windows.win_package:    
+        path: '{{ firefox_installer }}'
+        state: present
+        expected_return_code: 
+          - 0
+          - 3010
+      register: firefox_installation
+      when: not firefox_status.stat.exists
+    
+    - name: Reboot Windows if Firefox installation requires it
+      ansible.windows.win_reboot:
+        reboot_timeout: 600
+      when: firefox_installation.reboot_required | default(false)
+
+    - name: Verify Mozilla Firefox installation
+      ansible.windows.win_stat:
+        path: '{{ firefox_executable }}'
+      register: firefox_validation
+
+    - name: Assert Mozilla Firefox installation was successful
+      ansible.builtin.assert:
+        that:
+          - firefox_validation.stat.exists
+        fail_msg: 'Mozilla Firefox installation could not be verified.'
+        success_msg: 'Mozilla Firefox installation verified.'
+
+    # VLC Media Player deployment tasks
+    - name: Check whether VLC Media Player is already installed
+      ansible.windows.win_stat: 
+        path: '{{ vlc_executable }}'
+      register: vlc_status  
+
+    - name: Display VLC installation status
+      ansible.builtin.debug:
+        msg: 'VLC installed: {{ vlc_status.stat.exists }}'  
+
+    - name: Download VLC Media Player MSI
+      ansible.windows.win_get_url:
+        url: '{{ vlc_url }}'
+        dest: '{{ vlc_installer }}'
+        force: false
+      when: not vlc_status.stat.exists  
+
+    - name: Install VLC Media Player  
+      ansible.windows.win_package:
+        path: '{{ vlc_installer }}'
+        provider: msi
+        state: present
+        log_path: 'C:\ATCE\Installers\vlc_install.log'
+        expected_return_code:
+          - 0
+          - 3010
+      register: vlc_installation
+      when: not vlc_status.stat.exists
+
+    - name: Reboot Windows if VLC installation requires it
+      ansible.windows.win_reboot:
+        reboot_timeout: 600
+      when: vlc_installation.reboot_required | default(false)
+
+    - name: Verify VLC Media Player installation
+      ansible.windows.win_stat: 
+        path: '{{ vlc_executable }}'
+      register: vlc_validation
+
+    - name: Assert VLC Media Player installation was successful
+      ansible.builtin.assert:
+        that:
+          - vlc_validation.stat.exists
+        fail_msg: 'VLC Media Player installation could not be verified.'
+        success_msg: 'VLC Media Player installation verified.'
