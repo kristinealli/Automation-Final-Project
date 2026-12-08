@@ -20,6 +20,11 @@
       'https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.msi'
     vlc_executable: 'C:\Program Files\VideoLAN\VLC\vlc.exe'
 
+    office_directory: 'C:\ATCE\Installers\Office'
+    office_setup: 'C:\ATCE\Installers\Office\setup.exe'
+    office_configuration: 'C:\ATCE\Installers\Office\configuration.xml'
+    office_executable: 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
+    
   tasks: 
     - name: Verify connectivity to Windows endpoint
       ansible.windows.win_ping:
@@ -162,3 +167,67 @@
           - vlc_validation.stat.exists
         fail_msg: 'VLC Media Player installation could not be verified.'
         success_msg: 'VLC Media Player installation verified.'
+
+    # Microsoft 365 deployment
+    - name: Check whether Microsoft Word is installed
+      ansible.windows.win_stat: 
+        path: "{{ office_executable }}"
+      register: office_status
+
+    - name: Display Microsoft 365 installation status
+      ansible.builtin.debug:
+        msg: 'Microsoft 365 installed: {{ office_status.stat.exists }}'
+
+    - name: Create Microsoft 365 deployment directory
+      ansible.windows.win_file:
+        path: '{{ office_directory }}'
+        state: directory
+      when: not office_status.stat.exists
+
+    - name: Copy Microsoft 365 Deployment Tool to Windows
+      ansible.windows.win_copy:
+        src: "{{ playbook_dir }}/../files/office/setup.exe"
+        dest: '{{ office_setup }}'  
+      when: not office_status.stat.exists
+
+    - name: Copy Microsoft 365 configuration.xml to Windows
+      ansible.windows.win_copy:
+        src: "{{ playbook_dir }}/../files/office/configuration.xml"
+        dest: '{{ office_configuration }}'
+      when: not office_status.stat.exists
+
+    - name: Install Microsoft 365 Apps silently
+      ansible.windows.win_package:
+        path: '{{ office_setup }}'
+        arguments: '/configure {{ office_configuration }}'
+        creates_path: '{{ office_executable }}'
+        state: present
+        expected_return_code:
+          - 0
+          - 3010
+      register: office_installation
+      when: not office_status.stat.exists
+
+    - name: Reboot Windows if Microsoft 365 installation requires it
+      ansible.windows.win_reboot:
+        reboot_timeout: 600
+      when: office_installation.reboot_required | default(false)
+
+    - name: Verify Microsoft 365 application executables
+      ansible.windows.win_stat:
+        path: "{{ item }}"
+      loop:
+        - 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
+        - 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE'
+        - 'C:\Program Files\Microsoft Office\root\Office16\POWERPNT.EXE'
+      register: office_validation
+
+    - name: Assert Microsoft 365 applications are installed
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        success_msg: 'Application verified: {{ item.item }}'
+        fail_msg: 'Application not found: {{ item.item }}'
+      loop: "{{ office_validation.results }}"
+      loop_control:
+        label: "{{ item.item }}"
