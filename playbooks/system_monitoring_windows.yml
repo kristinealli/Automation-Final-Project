@@ -1,0 +1,91 @@
+---
+- name: Monitor Windows system resources for ATCE
+  hosts: windows
+  gather_facts: false
+
+  tasks:
+    - name: Verify Windows connectivity
+      ansible.windows.win_ping:
+      
+    - name: Gather CPU information
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $cpu = Get-CimInstance Win32_Processor
+
+          $Ansible.Result = @(
+              $cpu | ForEach-Object {
+                  @{
+                      Processor = $_.Name.Trim()
+                      Cores = $_.NumberOfCores
+                      LogicalProcessors = $_.NumberOfLogicalProcessors
+                      UtilizationPercent = $_.LoadPercentage
+                  }
+              }
+          )
+      register: cpu_status
+      
+          - name: Gather memory utilization
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $os = Get-CimInstance Win32_OperatingSystem
+
+          $total = $os.TotalVisibleMemorySize
+          $free = $os.FreePhysicalMemory
+          $used = $total - $free
+
+          $Ansible.Result = @{
+              TotalGiB = [math]::Round($total / 1MB, 2)
+              UsedGiB = [math]::Round($used / 1MB, 2)
+              AvailableGiB = [math]::Round($free / 1MB, 2)
+              UtilizationPercent = [math]::Round(($used / $total) * 100, 2)
+          }
+          
+              - name: Gather disk utilization
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+
+          $disks = Get-CimInstance Win32_LogicalDisk -Filter "DriveType = 3"
+
+          $Ansible.Result = @(
+              foreach ($disk in $disks) {
+                  $used = $disk.Size - $disk.FreeSpace
+
+                  @{
+                      Drive = $disk.DeviceID
+                      TotalGiB = [math]::Round($disk.Size / 1GB, 2)
+                      UsedGiB = [math]::Round($used / 1GB, 2)
+                      AvailableGiB = [math]::Round($disk.FreeSpace / 1GB, 2)
+                      UtilizationPercent = [math]::Round(($used / $disk.Size) * 100, 2)
+                  }
+              }
+          )
+      register: disk_status
+      
+          - name: Gather system identification
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+
+          $Ansible.Result = @{
+              Hostname = $env:COMPUTERNAME
+              Timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')
+          }
+      register: system_status
+      
+          - name: Display Windows system monitoring report
+      ansible.builtin.debug:
+        msg:
+          Report: "ATCE Windows System Resource Report"
+          InventoryHost: "{{ inventory_hostname }}"
+          System: "{{ system_status.result }}"
+          CPU: "{{ cpu_status.result }}"
+          Memory: "{{ memory_status.result }}"
+          Disks: "{{ disk_status.result }}"
