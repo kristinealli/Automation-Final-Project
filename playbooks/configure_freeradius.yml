@@ -5,199 +5,235 @@
   gather_facts: true
 
   vars_files:
-      - ../vars/radius_vault.yml
+    - ../vars/radius_vault.yml
 
   vars:
-      radius_test_user: atce-radius-test
-      radius_client_ip: 127.0.0.1
-      radius_config_dir: /etc/raddb
+    radius_test_user: atce-radius-test
+    radius_client_ip: 127.0.0.1
+    radius_config_dir: /etc/raddb
+    radius_tls_cert_dir: "{{ radius_config_dir }}/certs"
+    radius_tls_required_files:
+      - ca.pem
+      - server.pem
+      - server.key
+      - client.pem
+      - client.key
+      - dh
 
   tasks:
-      - name: Verify Linux connectivity
-        ansible.builtin.ping:
+    - name: Verify Linux connectivity
+      ansible.builtin.ping:
 
-      - name: Validate RADIUS credential requirements
-        ansible.builtin.assert:
-            that:
-                - radius_shared_secret is match('^[A-Za-z0-9]{24,}$')
-                - radius_test_password is match('^[A-Za-z0-9]{24,}$')
-                - radius_shared_secret != radius_test_password
-        no_log: true
+    - name: Validate RADIUS credential requirements
+      ansible.builtin.assert:
+        that:
+          - radius_shared_secret is match('^[A-Za-z0-9_]{24,}$')
+          - radius_test_password is match('^[A-Za-z0-9_]{24,}$')
+          - radius_shared_secret != radius_test_password
+      no_log: true
 
-      - name: Install FreeRADIUS packages
-        ansible.builtin.dnf:
-            name:
-                - freeradius
-                - freeradius-utils
-            state: present
+    - name: Install FreeRADIUS packages
+      ansible.builtin.dnf:
+        name:
+          - freeradius
+          - freeradius-utils
+        state: present
 
-      - name: Verify required configuration files exist
-        ansible.builtin.stat:
-            path: "{{ item }}"
-        loop:
-            - /etc/raddb/clients.conf
-            - /etc/raddb/mods-config/files/authorize
-        register: radius_config_files
+    - name: Verify required configuration files exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/raddb/clients.conf
+        - /etc/raddb/mods-config/files/authorize
+      register: radius_config_files
 
-      - name: Validate FreeRADIUS configuration paths
-        ansible.builtin.assert:
-            that:
-                - item.stat.exists
-            fail_msg: "Required FreeRADIUS configuration file is missing."
-        loop: "{{ radius_config_files.results }}"
-        loop_control:
-            label: "{{ item.item }}"
+    - name: Validate FreeRADIUS configuration paths
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        fail_msg: "Required FreeRADIUS configuration file is missing."
+      loop: "{{ radius_config_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
-      - name: Configure authorized local RADIUS client
-        ansible.builtin.template:
-            src: ../templates/atce_radius_clients.conf.j2
-            dest: /etc/raddb/clients.conf
+    - name: Configure authorized local RADIUS client
+      ansible.builtin.template:
+        src: ../templates/atce_radius_clients.conf.j2
+        dest: /etc/raddb/clients.conf
+        owner: root
+        group: radiusd
+        mode: "0640"
+      no_log: true
+      diff: false
+      notify: Restart FreeRADIUS
+
+    - name: Configure ATCE RADIUS test user
+      ansible.builtin.blockinfile:
+        path: /etc/raddb/mods-config/files/authorize
+        insertbefore: BOF
+        marker: "# {mark} ATCE MANAGED TEST USER"
+        block: |
+          {{ radius_test_user }} Cleartext-Password := "{{ radius_test_password }}"
+        owner: root
+        group: radiusd
+        mode: "0640"
+      no_log: true
+      diff: false
+      notify: Restart FreeRADIUS
+
+    - name: Install certificate generation dependencies
+      ansible.builtin.dnf:
+        name:
+          - openssl
+          - make
+        state: present
+
+    - name: Initialize FreeRADIUS lab TLS certificates
+      ansible.builtin.command:
+        cmd: /bin/sh /etc/raddb/certs/bootstrap
+        chdir: /etc/raddb/certs
+        creates: /etc/raddb/certs/server.pem
+      no_log: true
+      notify: Restart FreeRADIUS
+      
+
+    - name: Verify FreeRADIUS TLS certificate exists
+      ansible.builtin.stat:
+        path: /etc/raddb/certs/server.pem
+      register: radius_certificate
+
+    - name: Validate TLS certificate initialization
+      ansible.builtin.assert:
+        that:
+          - radius_certificate.stat.exists
+        success_msg: "FreeRADIUS TLS certificate successfully initialized."
+        fail_msg: "Required FreeRADIUS TLS certificate is missing."
+
+    - name: Restore FreeRADIUS SELinux contexts
+      ansible.builtin.command:
+        cmd: restorecon -Rv /etc/raddb /var/log/radius /var/lib/radiusd
+      register: radius_contexts
+      changed_when: radius_contexts.stdout | trim | length > 0
+
+    - name: Validate FreeRADIUS configuration
+      ansible.builtin.command:
+        cmd: radiusd -XC
+      changed_when: false
+      no_log: true
+
+    - name: Ensure FreeRADIUS is enabled and running
+      ansible.builtin.systemd_service:
+        name: radiusd
+        enabled: true
+        state: started
+
+    - name: Apply pending FreeRADIUS configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify RADIUS authentication listener
+      ansible.builtin.command:
+        cmd: ss -lun
+      register: radius_listeners
+      changed_when: false
+
+    - name: Validate RADIUS authentication port
+      ansible.builtin.assert:
+        that:
+          - "':1812' in radius_listeners.stdout"
+        fail_msg: "RADIUS authentication listener was not detected."
+
+    - name: Perform local RADIUS authentication test
+      block:
+        - name: Create temporary shared secret file
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .radius-secret
+          register: radius_secret_file
+          changed_when: false
+
+        - name: Write temporary shared secret
+          ansible.builtin.copy:
+            content: "{{ radius_shared_secret }}\n"
+            dest: "{{ radius_secret_file.path }}"
             owner: root
-            group: radiusd
-            mode: "0640"
-        no_log: true
-        diff: false
-        notify: Restart FreeRADIUS
+            group: root
+            mode: "0600"
+          changed_when: false
+          no_log: true
+          diff: false
 
-      - name: Configure ATCE RADIUS test user
-        ansible.builtin.blockinfile:
-            path: /etc/raddb/mods-config/files/authorize
-            insertbefore: BOF
-            marker: "# {mark} ATCE MANAGED TEST USER"
-            block: |
-                {{ radius_test_user }} Cleartext-Password := "{{ radius_test_password }}"
-            owner: root
-            group: radiusd
-            mode: "0640"
-        no_log: true
-        diff: false
-        notify: Restart FreeRADIUS
+        - name: Send local RADIUS authentication request
+          ansible.builtin.command:
+            argv:
+              - radclient
+              - -S
+              - "{{ radius_secret_file.path }}"
+              - -r
+              - "3"
+              - -t
+              - "5"
+              - "{{ radius_client_ip }}:1812"
+              - auth
+            stdin: |
+              User-Name = "{{ radius_test_user }}"
+              User-Password = "{{ radius_test_password }}"
+              NAS-IP-Address = 127.0.0.1
+              NAS-Port = 0
+              Message-Authenticator = 0x00
+          register: radius_authentication
+          changed_when: false
+          no_log: true
 
-      - name: Restore FreeRADIUS SELinux contexts
-        ansible.builtin.command:
-            cmd: restorecon -Rv /etc/raddb /var/log/radius /var/lib/radiusd
-        register: radius_contexts
-        changed_when: radius_contexts.stdout | trim | length > 0
+      always:
+        - name: Remove temporary shared secret file
+          ansible.builtin.file:
+            path: "{{ radius_secret_file.path }}"
+            state: absent
+          when:
+            - radius_secret_file is defined
+            - radius_secret_file.path is defined
+          changed_when: false
 
-      - name: Validate FreeRADIUS configuration
-        ansible.builtin.command:
-            cmd: radiusd -XC
-        changed_when: false
-        no_log: true
+    - name: Validate successful RADIUS authentication
+      ansible.builtin.assert:
+        that:
+          - "'Access-Accept' in radius_authentication.stdout"
+        success_msg: "ATCE RADIUS authentication successfully verified."
+        fail_msg: "FreeRADIUS did not return Access-Accept."
 
-      - name: Ensure FreeRADIUS is enabled and running
-        ansible.builtin.systemd_service:
-            name: radiusd
-            enabled: true
-            state: started
+    - name: Verify FreeRADIUS service status
+      ansible.builtin.command:
+        cmd: systemctl is-active radiusd
+      register: radius_service
+      changed_when: false
 
-      - name: Apply pending FreeRADIUS configuration changes
-        ansible.builtin.meta: flush_handlers
+    - name: Verify SELinux enforcement
+      ansible.builtin.command:
+        cmd: getenforce
+      register: radius_selinux
+      changed_when: false
 
-      - name: Verify RADIUS authentication listener
-        ansible.builtin.command:
-            cmd: ss -lun
-        register: radius_listeners
-        changed_when: false
+    - name: Validate service and security baseline
+      ansible.builtin.assert:
+        that:
+          - radius_service.stdout == 'active'
+          - radius_selinux.stdout == 'Enforcing'
 
-      - name: Validate RADIUS authentication port
-        ansible.builtin.assert:
-            that:
-                - "':1812' in radius_listeners.stdout"
-            fail_msg: "RADIUS authentication listener was not detected."
-
-      - name: Perform local RADIUS authentication test
-        block:
-            - name: Create temporary shared secret file
-              ansible.builtin.tempfile:
-                  state: file
-                  suffix: .radius-secret
-              register: radius_secret_file
-              changed_when: false
-
-            - name: Write temporary shared secret
-              ansible.builtin.copy:
-                  content: "{{ radius_shared_secret }}\n"
-                  dest: "{{ radius_secret_file.path }}"
-                  owner: root
-                  group: root
-                  mode: "0600"
-              changed_when: false
-              no_log: true
-              diff: false
-
-            - name: Send local RADIUS authentication request
-              ansible.builtin.command:
-                  argv:
-                      - radclient
-                      - -S
-                      - "{{ radius_secret_file.path }}"
-                      - -r
-                      - "3"
-                      - -t
-                      - "5"
-                      - "{{ radius_client_ip }}:1812"
-                      - auth
-                  stdin: |
-                      User-Name = "{{ radius_test_user }}"
-                      User-Password = "{{ radius_test_password }}"
-                      NAS-IP-Address = 127.0.0.1
-                      NAS-Port = 0
-                      Message-Authenticator = 0x00
-              register: radius_authentication
-              changed_when: false
-              no_log: true
-
-        always:
-            - name: Remove temporary shared secret file
-              ansible.builtin.file:
-                  path: "{{ radius_secret_file.path }}"
-                  state: absent
-              when:
-                  - radius_secret_file is defined
-                  - radius_secret_file.path is defined
-              changed_when: false
-
-      - name: Validate successful RADIUS authentication
-        ansible.builtin.assert:
-            that:
-                - "'Access-Accept' in radius_authentication.stdout"
-            success_msg: "ATCE RADIUS authentication successfully verified."
-            fail_msg: "FreeRADIUS did not return Access-Accept."
-
-      - name: Verify FreeRADIUS service status
-        ansible.builtin.command:
-            cmd: systemctl is-active radiusd
-        register: radius_service
-        changed_when: false
-
-      - name: Verify SELinux enforcement
-        ansible.builtin.command:
-            cmd: getenforce
-        register: radius_selinux
-        changed_when: false
-
-      - name: Validate service and security baseline
-        ansible.builtin.assert:
-            that:
-                - radius_service.stdout == 'active'
-                - radius_selinux.stdout == 'Enforcing'
-
-      - name: Display sanitized RADIUS deployment report
-        ansible.builtin.debug:
-            msg:
-                Report: ATCE FreeRADIUS Authentication Report
-                Host: "{{ inventory_hostname }}"
-                Service: "{{ radius_service.stdout }}"
-                Client: "{{ radius_client_ip }}"
-                TestUser: "{{ radius_test_user }}"
-                AuthenticationPort: UDP 1812
-                AuthenticationResult: Access-Accept
-                SELinux: "{{ radius_selinux.stdout }}"
-                Credentials: Protected by Ansible Vault and no_log
+    - name: Display sanitized RADIUS deployment report
+      ansible.builtin.debug:
+        msg:
+          Report: ATCE FreeRADIUS Authentication Report
+          Host: "{{ inventory_hostname }}"
+          Service: "{{ radius_service.stdout }}"
+          Client: "{{ radius_client_ip }}"
+          TestUser: "{{ radius_test_user }}"
+          AuthenticationPort: UDP 1812
+          AuthenticationResult: Access-Accept
+          SELinux: "{{ radius_selinux.stdout }}"
+          Credentials: Protected by Ansible Vault and no_log
 
   handlers:
-      - name: Restart FreeRADIUS
-        ansible.builtin.systemd_service:
-            name: radiusd
-            state: restarted
+    - name: Restart FreeRADIUS
+      ansible.builtin.systemd_service:
+        name: radiusd
+        state: restarted
