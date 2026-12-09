@@ -1,0 +1,157 @@
+- name: Verify Linux connectivity
+  ansible.builtin.ping:
+
+- name: Ensure required packages are installed
+  ansible.builtin.dnf:
+      name:
+          - nginx
+          - openssl
+          - curl
+          - policycoreutils
+      state: present
+
+- name: Validate existing NGINX configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Create ATCE website directory
+  ansible.builtin.file:
+      path: "{{ atce_web_root }}"
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+
+- name: Generate ATCE self-signed TLS certificate
+  ansible.builtin.command:
+      argv:
+          - openssl
+          - req
+          - -x509
+          - -nodes
+          - -days
+          - "365"
+          - -newkey
+          - rsa:2048
+          - -keyout
+          - "{{ atce_private_key }}"
+          - -out
+          - "{{ atce_certificate }}"
+          - -subj
+          - "/CN={{ atce_web_hostname }}"
+          - -addext
+          - "subjectAltName=DNS:{{ atce_web_hostname }}"
+      creates: "{{ atce_certificate }}"
+  notify: Reload NGINX
+
+- name: Secure TLS private key
+  ansible.builtin.file:
+      path: "{{ atce_private_key }}"
+      owner: root
+      group: root
+      mode: "0600"
+
+- name: Set TLS certificate permissions
+  ansible.builtin.file:
+      path: "{{ atce_certificate }}"
+      owner: root
+      group: root
+      mode: "0644"
+
+- name: Deploy custom ATCE webpage
+  ansible.builtin.template:
+      src: atce_index.html.j2
+      dest: "{{ atce_web_root }}/index.html"
+      owner: root
+      group: root
+      mode: "0644"
+
+- name: Deploy ATCE virtual host configuration
+  ansible.builtin.template:
+      src: atce_nginx.conf.j2
+      dest: /etc/nginx/conf.d/atce.conf
+      owner: root
+      group: root
+      mode: "0644"
+      backup: true
+  notify: Reload NGINX
+
+- name: Restore SELinux contexts
+  ansible.builtin.command:
+      argv:
+          - restorecon
+          - -Rv
+          - "{{ atce_web_root }}"
+          - /etc/nginx/conf.d/atce.conf
+          - "{{ atce_certificate }}"
+          - "{{ atce_private_key }}"
+  register: selinux_context
+  changed_when: selinux_context.stdout | length > 0
+
+- name: Validate updated NGINX configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Ensure NGINX is enabled and running
+  ansible.builtin.systemd_service:
+      name: nginx
+      enabled: true
+      state: started
+
+- name: Apply pending NGINX configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify ATCE HTTP webpage
+  ansible.builtin.command:
+      argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --noproxy
+          - "*"
+          - --resolve
+          - "{{ atce_web_hostname }}:80:127.0.0.1"
+          - "http://{{ atce_web_hostname }}/"
+  register: http_result
+  changed_when: false
+
+- name: Verify ATCE HTTPS webpage
+  ansible.builtin.command:
+      argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --noproxy
+          - "*"
+          - --cacert
+          - "{{ atce_certificate }}"
+          - --resolve
+          - "{{ atce_web_hostname }}:443:127.0.0.1"
+          - "https://{{ atce_web_hostname }}/"
+  register: https_result
+  changed_when: false
+
+- name: Validate ATCE webpage content
+  ansible.builtin.assert:
+      that:
+          - "'Alliance for Tribal Clean Energy' in http_result.stdout"
+          - "'Alliance for Tribal Clean Energy' in https_result.stdout"
+          - "inventory_hostname in http_result.stdout"
+          - "inventory_hostname in https_result.stdout"
+      success_msg: >
+          ATCE webpage successfully verified over HTTP and HTTPS.
+      fail_msg: >
+          ATCE webpage verification failed.
+
+- name: Display NGINX deployment summary
+  ansible.builtin.debug:
+      msg:
+          Server: "{{ inventory_hostname }}"
+          Hostname: "{{ atce_web_hostname }}"
+          HTTP: Verified
+          HTTPS: Verified
+          TLSCertificate: Self-signed lab certificate
+          WebRoot: "{{ atce_web_root }}"
+          Configuration: /etc/nginx/conf.d/atce.conf

@@ -1,0 +1,4 @@
+      atce_web_hostname: atce.lab.test
+      atce_web_root: /var/www/atce
+      atce_certificate: /etc/pki/tls/certs/atce.crt
+      atce_private_key: /etc/pki/tls/private/atce.key
