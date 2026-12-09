@@ -16,12 +16,14 @@
       - name: Verify Linux connectivity
         ansible.builtin.ping:
 
-      - name: Ensure firewall packages are installed
+      - name: Ensure firewalld is installed
         ansible.builtin.dnf:
-            name:
-                - firewalld
-                - python3-firewall
+            name: firewalld
             state: present
+
+      - name: Verify Python firewall bindings
+        ansible.builtin.command: python3 -c "import firewall"
+        changed_when: false
 
       - name: Ensure firewalld is enabled and running
         ansible.builtin.systemd_service:
