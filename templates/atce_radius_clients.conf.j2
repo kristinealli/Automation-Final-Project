@@ -1,0 +1,10 @@
+# ATCE CS320 Final Project
+# Authorized local RADIUS client
+# Managed by Ansible
+
+client atce-localhost {
+    ipaddr = 127.0.0.1
+    secret = {{ radius_shared_secret }}
+    shortname = atce-local
+    require_message_authenticator = yes
+}
