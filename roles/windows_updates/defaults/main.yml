@@ -1,0 +1,6 @@
+update_categories:
+    - CriticalUpdates
+    - SecurityUpdates
+    - UpdateRollups
+    - DefinitionUpdates
+    - Updates
