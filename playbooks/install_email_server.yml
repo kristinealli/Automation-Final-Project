@@ -71,6 +71,17 @@
         ansible.builtin.command: postfix check
         changed_when: false
 
+      - name: Restore Postfix SELinux security contexts
+        ansible.builtin.command:
+          cmd: restorecon -Rv /var/lib/postfix /var/spool/postfix /etc/postfix
+        register: postfix_contexts
+        changed_when: postfix_contexts.stdout | trim | length > 0
+
+      - name: Verify Postfix data directory SELinux context
+        ansible.builtin.command:
+            cmd: matchpathcon -V /var/lib/postfix
+        changed_when: false
+
       - name: Ensure Postfix is enabled and running
         ansible.builtin.systemd:
             name: postfix
