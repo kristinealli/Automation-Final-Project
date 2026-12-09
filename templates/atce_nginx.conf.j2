@@ -1,0 +1,36 @@
+server {
+    listen 80;
+
+    server_name {{ atce_web_hostname }};
+
+    root /var/www/atce;
+    index index.html;
+
+    access_log /var/log/nginx/atce_access.log;
+    error_log /var/log/nginx/atce_error.log;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+
+server {
+    listen 443 ssl;
+
+    server_name {{ atce_web_hostname }};
+
+    root /var/www/atce;
+    index index.html;
+
+    ssl_certificate /etc/pki/tls/certs/atce.crt;
+    ssl_certificate_key /etc/pki/tls/private/atce.key;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    access_log /var/log/nginx/atce_ssl_access.log;
+    error_log /var/log/nginx/atce_ssl_error.log;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
