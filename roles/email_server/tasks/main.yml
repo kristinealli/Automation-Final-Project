@@ -1,0 +1,168 @@
+---
+- name: Verify Linux connectivity
+  ansible.builtin.ping:
+
+- name: Install Postfix
+  ansible.builtin.dnf:
+      name: postfix
+      state: present
+
+- name: Create dedicated local email account
+  ansible.builtin.user:
+      name: "{{ mail_user }}"
+      comment: "ATCE Local Email Account"
+      shell: /sbin/nologin
+      create_home: true
+      password_lock: true
+      state: present
+
+- name: Retrieve current Postfix configuration
+  ansible.builtin.command:
+      argv:
+          - postconf
+          - -h
+          - "{{ item.key }}"
+  loop: "{{ postfix_settings | dict2items }}"
+  register: postfix_current
+  changed_when: false
+
+- name: Configure Postfix local mail settings
+  ansible.builtin.command:
+      argv:
+          - postconf
+          - -e
+          - "{{ item.item.key }} = {{ item.item.value }}"
+  loop: "{{ postfix_current.results }}"
+  when: >
+      (item.stdout | trim) !=
+      (item.item.value | string)
+  notify: Restart Postfix
+
+- name: Validate Postfix configuration
+  ansible.builtin.command: postfix check
+  changed_when: false
+
+- name: Restore Postfix SELinux security contexts
+  ansible.builtin.command:
+    cmd: restorecon -Rv /var/lib/postfix /var/spool/postfix /etc/postfix
+  register: postfix_contexts
+  changed_when: postfix_contexts.stdout | trim | length > 0
+
+- name: Verify Postfix data directory SELinux context
+  ansible.builtin.command:
+      cmd: matchpathcon -V /var/lib/postfix
+  changed_when: false
+
+- name: Ensure Postfix is enabled and running
+  ansible.builtin.systemd:
+      name: postfix
+      enabled: true
+      state: started
+
+- name: Apply pending Postfix configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify SMTP listener availability
+  ansible.builtin.wait_for:
+      host: 127.0.0.1
+      port: 25
+      timeout: 30
+
+- name: Retrieve SMTP listening interfaces
+  ansible.builtin.command:
+      cmd: "ss -H -ltn sport = :25"
+  register: smtp_listener
+  changed_when: false
+
+- name: Verify SMTP is restricted to loopback
+  ansible.builtin.assert:
+      that:
+          - smtp_listener.stdout_lines | length > 0
+          - >
+              (smtp_listener.stdout_lines |
+              reject('search', '127[.]0[.]0[.]1:25\s') |
+              list | length) == 0
+      success_msg: "SMTP is restricted to local IPv4 loopback."
+      fail_msg: "Unexpected SMTP listener detected."
+
+- name: Check whether validation email already exists
+  ansible.builtin.command:
+      argv:
+          - grep
+          - -Fq
+          - "{{ mail_test_marker }}"
+          - "{{ mail_spool }}"
+  register: existing_mail
+  changed_when: false
+  failed_when: existing_mail.rc not in [0, 1, 2]
+
+- name: Send local SMTP validation email
+  ansible.builtin.command:
+      argv:
+          - /usr/bin/python3
+          - -c
+          - |
+              import smtplib
+              from email.message import EmailMessage
+
+              message = EmailMessage()
+              message["From"] = "{{ mail_address }}"
+              message["To"] = "{{ mail_address }}"
+              message["Subject"] = "ATCE Email Server Validation"
+              message.set_content(
+                  "{{ mail_test_marker }}\n"
+                  "Local SMTP delivery was successfully tested."
+              )
+
+              with smtplib.SMTP(
+                  "127.0.0.1", 25, timeout=15
+              ) as smtp:
+                  smtp.send_message(message)
+  when: existing_mail.rc != 0
+
+- name: Wait for local mailbox delivery
+  ansible.builtin.command:
+      argv:
+          - grep
+          - -Fq
+          - "{{ mail_test_marker }}"
+          - "{{ mail_spool }}"
+  register: mail_delivery
+  changed_when: false
+  until: mail_delivery.rc == 0
+  retries: 12
+  delay: 5
+
+- name: Verify Postfix service status
+  ansible.builtin.command: systemctl is-active postfix
+  register: postfix_active
+  changed_when: false
+
+- name: Verify Postfix startup configuration
+  ansible.builtin.command: systemctl is-enabled postfix
+  register: postfix_enabled
+  changed_when: false
+
+- name: Validate email server baseline
+  ansible.builtin.assert:
+      that:
+          - postfix_active.stdout == 'active'
+          - postfix_enabled.stdout == 'enabled'
+          - mail_delivery.rc == 0
+      success_msg: "ATCE local email server successfully verified."
+
+- name: Display email server deployment report
+  ansible.builtin.debug:
+      msg:
+          Report: "ATCE Local Email Server"
+          Server: "{{ inventory_hostname }}"
+          MailServer: "Postfix"
+          MailHostname: "{{ mail_hostname }}"
+          EmailAccount: "{{ mail_address }}"
+          Mailbox: "{{ mail_spool }}"
+          ServiceStatus: "{{ postfix_active.stdout }}"
+          StartupStatus: "{{ postfix_enabled.stdout }}"
+          SMTPPort: 25
+          NetworkExposure: "IPv4 loopback only"
+          ExternalDelivery: "Disabled by transport configuration"
+          LocalDelivery: "Verified"

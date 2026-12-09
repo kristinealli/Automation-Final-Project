@@ -1,0 +1,22 @@
+---
+mail_hostname: mail.atce.lab.test
+mail_domain: atce.lab.test
+mail_user: atcemail
+mail_address: "{{ mail_user }}@{{ mail_domain }}"
+mail_spool: "/var/spool/mail/{{ mail_user }}"
+mail_test_marker: "ATCE-CS320-POSTFIX-VALIDATION"
+
+postfix_settings:
+    myhostname: "{{ mail_hostname }}"
+    mydomain: "{{ mail_domain }}"
+    myorigin: "$mydomain"
+    inet_interfaces: "loopback-only"
+    inet_protocols: "ipv4"
+    mydestination: "$myhostname, localhost.$mydomain, localhost, $mydomain"
+    mynetworks: "127.0.0.0/8"
+    home_mailbox: ""
+    mail_spool_directory: "/var/spool/mail"
+    relayhost: ""
+    default_transport: "error:External delivery disabled"
+    relay_transport: "error:External relay disabled"
+    smtpd_relay_restrictions: "reject_unauth_destination"
