@@ -1,0 +1,206 @@
+---
+- name: Verify connectivity to Windows endpoint
+  ansible.windows.win_ping:
+
+- name: Create ATCE software installer directory
+  ansible.windows.win_file:
+    path: '{{ installer_directory }}'
+    state: directory  
+
+  # Google Chrome installation tasks 
+- name: Check whether Google Chrome is already installed
+  ansible.windows.win_stat:
+    path: '{{ chrome_executable }}'
+  register: chrome_status
+
+- name: Display Chrome installation status
+  ansible.builtin.debug:
+    msg: 'Chrome installed: {{ chrome_status.stat.exists }}'
+
+- name: Download Google Chrome Enterprise MSI
+  ansible.windows.win_get_url:
+    url: '{{ chrome_url }}'
+    dest: '{{ chrome_installer }}'
+    force: false
+  when: not chrome_status.stat.exists
+
+- name: Install Google Chrome Enterprise
+  ansible.windows.win_package:
+    path: '{{ chrome_installer }}'
+    state: present
+    expected_return_code: 
+      - 0
+      - 3010
+  register: chrome_installation
+  when: not chrome_status.stat.exists
+
+- name: Reboot Windows if Chrome installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: chrome_installation.reboot_required | default(false)
+
+- name: Verify Google Chrome executable exists
+  ansible.windows.win_stat:
+    path: '{{ chrome_executable }}'
+  register: chrome_validation
+
+- name: Assert Google Chrome installation was successful
+  ansible.builtin.assert:
+    that: 
+      - chrome_validation.stat.exists
+    fail_msg: 'Google Chrome installation could not be verified.'
+    success_msg: 'Google Chrome installation verified.'
+
+# Mozilla Firefox installation tasks
+- name: Check whether Mozilla Firefox is already installed
+  ansible.windows.win_stat: 
+    path: '{{ firefox_executable }}'
+  register: firefox_status  
+
+- name: Display Firefox installation status
+  ansible.builtin.debug:
+    msg: 'Firefox installed: {{ firefox_status.stat.exists }}'
+
+- name: Download Mozilla Firefox MSI
+  ansible.windows.win_get_url:
+    url: '{{ firefox_url }}'
+    dest: '{{ firefox_installer }}'
+    force: false
+  when: not firefox_status.stat.exists
+
+- name: Install Mozilla Firefox
+  ansible.windows.win_package:    
+    path: '{{ firefox_installer }}'
+    state: present
+    expected_return_code: 
+      - 0
+      - 3010
+  register: firefox_installation
+  when: not firefox_status.stat.exists
+
+- name: Reboot Windows if Firefox installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: firefox_installation.reboot_required | default(false)
+
+- name: Verify Mozilla Firefox installation
+  ansible.windows.win_stat:
+    path: '{{ firefox_executable }}'
+  register: firefox_validation
+
+- name: Assert Mozilla Firefox installation was successful
+  ansible.builtin.assert:
+    that:
+      - firefox_validation.stat.exists
+    fail_msg: 'Mozilla Firefox installation could not be verified.'
+    success_msg: 'Mozilla Firefox installation verified.'
+
+# VLC Media Player deployment tasks
+- name: Check whether VLC Media Player is already installed
+  ansible.windows.win_stat: 
+    path: '{{ vlc_executable }}'
+  register: vlc_status  
+
+- name: Display VLC installation status
+  ansible.builtin.debug:
+    msg: 'VLC installed: {{ vlc_status.stat.exists }}'  
+
+- name: Download VLC Media Player MSI
+  ansible.windows.win_get_url:
+    url: '{{ vlc_url }}'
+    dest: '{{ vlc_installer }}'
+    force: false
+  when: not vlc_status.stat.exists  
+
+- name: Install VLC Media Player  
+  ansible.windows.win_package:
+    path: '{{ vlc_installer }}'
+    provider: msi
+    state: present
+    log_path: 'C:\ATCE\Installers\vlc_install.log'
+    expected_return_code:
+      - 0
+      - 3010
+  register: vlc_installation
+  when: not vlc_status.stat.exists
+
+- name: Reboot Windows if VLC installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: vlc_installation.reboot_required | default(false)
+
+- name: Verify VLC Media Player installation
+  ansible.windows.win_stat: 
+    path: '{{ vlc_executable }}'
+  register: vlc_validation
+
+- name: Assert VLC Media Player installation was successful
+  ansible.builtin.assert:
+    that:
+      - vlc_validation.stat.exists
+    fail_msg: 'VLC Media Player installation could not be verified.'
+    success_msg: 'VLC Media Player installation verified.'
+
+# Microsoft 365 deployment
+- name: Check whether Microsoft Word is installed
+  ansible.windows.win_stat: 
+    path: "{{ office_executable }}"
+  register: office_status
+
+- name: Display Microsoft 365 installation status
+  ansible.builtin.debug:
+    msg: 'Microsoft 365 installed: {{ office_status.stat.exists }}'
+
+- name: Create Microsoft 365 deployment directory
+  ansible.windows.win_file:
+    path: '{{ office_directory }}'
+    state: directory
+  when: not office_status.stat.exists
+
+- name: Copy Microsoft 365 Deployment Tool to Windows
+  ansible.windows.win_copy:
+    src: office/setup.exe
+    dest: '{{ office_setup }}'  
+  when: not office_status.stat.exists
+
+- name: Copy Microsoft 365 configuration.xml to Windows
+  ansible.windows.win_copy:
+    src: office/configuration.xml
+    dest: '{{ office_configuration }}'
+  when: not office_status.stat.exists
+
+- name: Install Microsoft 365 Apps silently
+  ansible.windows.win_package:
+    path: '{{ office_setup }}'
+    arguments: '/configure {{ office_configuration }}'
+    creates_path: '{{ office_executable }}'
+    state: present
+    expected_return_code:
+      - 0
+      - 3010
+  register: office_installation
+  when: not office_status.stat.exists
+
+- name: Reboot Windows if Microsoft 365 installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: office_installation.reboot_required | default(false)
+
+- name: Verify Microsoft 365 application executables
+  ansible.windows.win_stat:
+    path: "{{ item }}"
+  loop:
+    - 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
+    - 'C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE'
+    - 'C:\Program Files\Microsoft Office\root\Office16\POWERPNT.EXE'
+  register: office_validation
+
+- name: Assert Microsoft 365 applications are installed
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+    success_msg: 'Application verified: {{ item.item }}'
+    fail_msg: 'Application not found: {{ item.item }}'
+  loop: "{{ office_validation.results }}"
+  loop_control:
+    label: "{{ item.item }}"

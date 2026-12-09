@@ -1,0 +1,21 @@
+---
+installer_directory: 'C:\ATCE\Installers'
+chrome_installer: 'C:\ATCE\Installers\chrome.msi'
+chrome_url: 
+  'https://dl.google.com/tag/s/dl/chrome/install/googlechromestandaloneenterprise64.msi'
+chrome_executable: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+
+firefox_installer: 'C:\ATCE\Installers\firefox.msi'
+firefox_url: 
+  'https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US'
+firefox_executable: 'C:\Program Files\Mozilla Firefox\firefox.exe'
+
+vlc_installer: 'C:\ATCE\Installers\vlc.msi'
+vlc_url:
+  'https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.msi'
+vlc_executable: 'C:\Program Files\VideoLAN\VLC\vlc.exe'
+
+office_directory: 'C:\ATCE\Installers\Office'
+office_setup: 'C:\ATCE\Installers\Office\setup.exe'
+office_configuration: 'C:\ATCE\Installers\Office\configuration.xml'
+office_executable: 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
