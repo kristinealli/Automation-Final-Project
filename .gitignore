@@ -12,6 +12,7 @@ secrets.yml
 vault.yml
 vault_password.txt
 .vault_pass
+vars/radius_vault.yml
 
 # Certificates and keys
 *.pem
