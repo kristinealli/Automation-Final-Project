@@ -1,0 +1,6 @@
+---
+- name: Deploy ATCE Windows infrastructure
+  ansible.builtin.import_playbook: windows.yml
+
+- name: Deploy ATCE Linux infrastructure
+  ansible.builtin.import_playbook: linux.yml

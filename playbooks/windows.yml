@@ -1,0 +1,15 @@
+---
+- name: Deploy Windows software
+  ansible.builtin.import_playbook: install_software_windows.yml
+
+- name: Configure Windows security
+  ansible.builtin.import_playbook: configure_security_windows.yml
+
+- name: Configure Windows BitLocker
+  ansible.builtin.import_playbook: enable_bitlocker.yml
+
+- name: Apply Windows updates and reboot if necessary
+  ansible.builtin.import_playbook: windows_updates_reboot.yml
+
+- name: Generate Windows resource report
+  ansible.builtin.import_playbook: system_monitoring_windows.yml

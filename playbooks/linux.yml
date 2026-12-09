@@ -1,0 +1,12 @@
+---
+- name: Configure NGINX web server
+  ansible.builtin.import_playbook: configure_nginx.yml
+
+- name: Configure Linux firewall
+  ansible.builtin.import_playbook: configure_firewall_linux.yml
+
+- name: Configure local email server
+  ansible.builtin.import_playbook: install_email_server.yml
+
+- name: Configure FreeRADIUS authentication
+  ansible.builtin.import_playbook: configure_freeradius.yml
