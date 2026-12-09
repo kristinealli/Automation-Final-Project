@@ -1,0 +1,142 @@
+---
+
+- name: Verify connectivity to Windows endpoint
+  ansible.windows.win_ping:
+
+- name: Configure authorized ATCE management firewall rule
+  community.windows.win_firewall_rule:
+    name: '{{ firewall_rule_name }}'
+    description: "Allow WinRM management from authorized ATCE controller"
+    localport: '{{ winrm_port }}'
+    remoteip: '{{ controller_ip }}'
+    protocol: tcp
+    direction: in
+    action: allow
+    profiles: 
+      - domain
+      - private
+      - public
+    enabled: true
+    state: present
+
+- name: Enforce ATCE Windows Firewall baseline
+  community.windows.win_firewall:
+    state: enabled
+    profiles: 
+      - domain
+      - private
+      - public
+    inbound_action: block
+    outbound_action: allow  
+
+- name: Enforce Microsoft Defender security baseline
+  ansible.windows.win_powershell: 
+    script: |
+      $ErrorActionPreference = "Stop"
+      $Ansible.Changed = $false
+      $preferences = Get-MpPreference
+      if ($preferences.DisableRealtimeMonitoring) {
+          Set-MpPreference -DisableRealtimeMonitoring $false
+          $Ansible.Changed = $true
+      }
+      if ($preferences.DisableBehaviorMonitoring) {
+          Set-MpPreference -DisableBehaviorMonitoring $false
+          $Ansible.Changed = $true
+      }
+      if ($preferences.DisableIOAVProtection) {
+          Set-MpPreference -DisableIOAVProtection $false
+          $Ansible.Changed = $true
+      }
+      if ($preferences.PUAProtection -ne 1) {
+          Set-MpPreference -PUAProtection Enabled
+          $Ansible.Changed = $true
+      }
+
+- name: Retrieve Microsoft Defender operational status
+  ansible.windows.win_powershell: 
+    script: |
+      $Ansible.Changed = $false
+      $status = Get-MpComputerStatus
+      $preferences = Get-MpPreference
+      $Ansible.Result = @{
+          antivirus_enabled = $status.AntivirusEnabled
+          realtime_enabled = $status.RealTimeProtectionEnabled
+          behavior_enabled = $status.BehaviorMonitorEnabled
+          ioav_enabled = $status.IOAVProtectionEnabled
+          pua_protection = [int]$preferences.PUAProtection
+      }
+  register: defender_validation
+
+- name: Validate Microsoft Defender security configuration
+  ansible.builtin.assert:
+    that:
+      - defender_validation.result.antivirus_enabled
+      - defender_validation.result.realtime_enabled
+      - defender_validation.result.behavior_enabled
+      - defender_validation.result.ioav_enabled
+      - defender_validation.result.pua_protection == 1
+    fail_msg: 'Microsoft Defender does not meet the ATCE security baseline.'
+    success_msg: 'ATCE Microsoft Defender baseline verified.'
+
+- name: Retrieve effective Windows Firewall configuration
+  ansible.windows.win_powershell: 
+    script: |
+      $Ansible.Changed = $false
+      $ErrorActionPreference = "Stop"
+      $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+      $rule = Get-NetFirewallRule `
+          -DisplayName '{{ firewall_rule_name }}' `
+          -PolicyStore ActiveStore
+      $port = $rule | Get-NetFirewallPortFilter
+      $address = $rule | Get-NetFirewallAddressFilter
+      $Ansible.Result = @{
+          profiles_enabled = (
+              @($profiles | Where-Object { 
+                  $_.Enabled -ne 'True'
+              }).Count -eq 0
+          )
+          inbound_blocked = (
+              @($profiles | Where-Object { 
+                  $_.DefaultInboundAction -ne 'Block'
+              }).Count -eq 0
+          )
+          outbound_allowed = (
+              @($profiles | Where-Object { 
+                  $_.DefaultOutboundAction -ne 'Allow'
+              }).Count -eq 0
+          )
+          rule_enabled = [string]$rule.Enabled
+          rule_action = [string]$rule.Action
+          rule_direction = [string]$rule.Direction
+          protocol = [string]$port.Protocol
+          local_port = [string]$port.LocalPort
+          remote_addresses = @($address.RemoteAddress)
+      }
+  register: firewall_validation
+
+- name: Validate ATCE Windows Firewall baseline
+  ansible.builtin.assert:
+    that:
+      - firewall_validation.result.profiles_enabled
+      - firewall_validation.result.inbound_blocked
+      - firewall_validation.result.outbound_allowed
+      - firewall_validation.result.rule_enabled == 'True'
+      - firewall_validation.result.rule_action == 'Allow'
+      - firewall_validation.result.rule_direction == 'Inbound'
+      - firewall_validation.result.protocol in ['TCP', '6']
+      - firewall_validation.result.local_port | string == winrm_port | string
+      - controller_ip in firewall_validation.result.remote_addresses
+    fail_msg: 'Windows Firewall does not meet the ATCE security baseline.'
+    success_msg: 'ATCE Windows Firewall baseline verified.'
+
+- name: Display Defender validation results
+  ansible.builtin.debug:
+    var: defender_validation.result
+
+- name: Display Firewall validation results
+  ansible.builtin.debug:
+    var: firewall_validation.result   
+
+- name: Verify management connectivity after security changes
+  ansible.windows.win_ping:
+

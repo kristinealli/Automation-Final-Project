@@ -1,0 +1,7 @@
+---
+
+controller_ip: '10.2.37.106'
+winrm_port: 5985
+firewall_rule_name: 'ATCE - Authorized Ansible Management'
+
+
