@@ -1,0 +1,10 @@
+---
+firewall_zone: public
+firewall_interface: ens18
+
+web_services:
+    - http
+    - https
+    
+management_rule: 'rule family="ipv4" source address="10.2.37.0/24" service name="ssh" accept'
+

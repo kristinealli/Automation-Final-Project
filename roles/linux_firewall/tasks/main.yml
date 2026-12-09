@@ -1,0 +1,133 @@
+---
+- name: Verify Linux connectivity
+  ansible.builtin.ping:
+
+- name: Ensure firewalld is installed
+  ansible.builtin.dnf:
+      name: firewalld
+      state: present
+
+- name: Verify Python firewall bindings
+  ansible.builtin.command: python3 -c "import firewall"
+  changed_when: false
+
+- name: Ensure firewalld is enabled and running
+  ansible.builtin.systemd_service:
+      name: firewalld
+      enabled: true
+      state: started
+
+- name: Identify active interface zone
+  ansible.builtin.command:
+      argv:
+          - firewall-cmd
+          - "--get-zone-of-interface={{ firewall_interface }}"
+  register: active_zone
+  changed_when: false
+
+- name: Validate expected firewall zone
+  ansible.builtin.assert:
+      that:
+          - active_zone.stdout == firewall_zone
+      fail_msg: "Unexpected firewall zone. Review interface configuration."
+
+- name: Preserve authorized SSH management access
+  ansible.posix.firewalld:
+      zone: "{{ firewall_zone }}"
+      rich_rule: "{{ management_rule }}"
+      permanent: true
+      immediate: true
+      state: enabled
+
+- name: Allow required NGINX services
+  ansible.posix.firewalld:
+      zone: "{{ firewall_zone }}"
+      service: "{{ item }}"
+      permanent: true
+      immediate: true
+      state: enabled
+  loop: "{{ web_services }}"
+
+- name: Retrieve active firewall configuration
+  ansible.builtin.command:
+      argv:
+          - firewall-cmd
+          - "--zone={{ firewall_zone }}"
+          - --list-all
+  register: firewall_runtime
+  changed_when: false
+
+- name: Verify active web service rules
+  ansible.builtin.command:
+      argv:
+          - firewall-cmd
+          - "--zone={{ firewall_zone }}"
+          - "--query-service={{ item }}"
+  loop: "{{ web_services }}"
+  register: runtime_verification
+  changed_when: false
+
+- name: Verify permanent web service rules
+  ansible.builtin.command:
+      argv:
+          - firewall-cmd
+          - --permanent
+          - "--zone={{ firewall_zone }}"
+          - "--query-service={{ item }}"
+  loop: "{{ web_services }}"
+  register: permanent_verification
+  changed_when: false
+
+- name: Retrieve permanent firewall configuration
+  ansible.builtin.command:
+      argv:
+          - firewall-cmd
+          - --permanent
+          - "--zone={{ firewall_zone }}"
+          - --list-all
+  register: firewall_permanent
+  changed_when: false
+
+- name: Validate restrictive firewall baseline
+  ansible.builtin.assert:
+      that:
+          - "'target: DROP' in firewall_runtime.stdout"
+          - "'target: DROP' in firewall_permanent.stdout"
+          - "management_rule in firewall_runtime.stdout"
+          - "management_rule in firewall_permanent.stdout"
+          - >
+              (firewall_runtime.stdout_lines
+              | select('match', '^\s*services:')
+              | first).split(':', 1)[1].split()
+              | sort == web_services | sort
+          - >
+              (firewall_permanent.stdout_lines
+              | select('match', '^\s*services:')
+              | first).split(':', 1)[1].split()
+              | sort == web_services | sort
+          - >
+              (firewall_runtime.stdout_lines
+              | select('match', '^\s*ports:')
+              | first).split(':', 1)[1] | trim == ''
+          - >
+              (firewall_permanent.stdout_lines
+              | select('match', '^\s*ports:')
+              | first).split(':', 1)[1] | trim == ''
+      success_msg: >
+          ATCE firewall baseline successfully verified.
+          HTTP and HTTPS are permitted, authorized SSH
+          is preserved, and the restrictive DROP target remains.
+      fail_msg: >
+          Unexpected firewall configuration detected.
+          Review active and permanent rules.
+
+- name: Display active firewall configuration
+  ansible.builtin.debug:
+      var: firewall_runtime.stdout_lines
+
+- name: Display permanent firewall configuration
+  ansible.builtin.debug:
+      var: firewall_permanent.stdout_lines
+
+- name: Verify Linux management connectivity
+  ansible.builtin.ping:
