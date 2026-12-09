@@ -4,7 +4,10 @@
   gather_facts: false
 
   vars:
-      bitlocker_recovery_confirmed: false
+  # CONFIRM that the current recovery password has been securely stored outside the VM before proceeding with encryption.
+  # Set this variable to true when you are ready to proceed with encryption.
+    bitlocker_recovery_confirmed: false
+    #bitlocker_recovery_confirmed: true
 
   tasks:
       - name: Verify Windows connectivity
