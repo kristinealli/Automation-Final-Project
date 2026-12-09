@@ -1,0 +1,12 @@
+---
+radius_test_user: atce-radius-test
+radius_client_ip: 127.0.0.1
+radius_config_dir: /etc/raddb
+radius_tls_cert_dir: "{{ radius_config_dir }}/certs"
+radius_tls_required_files:
+  - ca.pem
+  - server.pem
+  - server.key
+  - client.pem
+  - client.key
+  - dh
